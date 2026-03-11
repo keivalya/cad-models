@@ -1,0 +1,261 @@
+<!--
+  ============================================================================
+  CUSTOM TWO-FINGER UNDERACTUATED ADAPTIVE GRIPPER (v2)
+  ============================================================================
+  ME5250 Modern Robotics - Spring 2026 Project 1
+  
+  MECHANISM OVERVIEW:
+  Each finger has TWO stages:
+  
+  STAGE 1 - Four-bar parallelogram (ACTUATED, 1 DOF):
+    Controls the proximal phalanx closure angle.
+    - Ground link  (L0 = 15mm)
+    - Driver link  (L1 = 50mm) = proximal phalanx
+    - Coupler link (L2 = 15mm) = kinematic link only
+    - Follower link(L3 = 50mm) = parallel outer bar
+  
+  STAGE 2 - Distal phalanx (PASSIVE, spring-loaded):
+    Attached at the driver tip, OUTSIDE the four-bar loop.
+    A torsion spring (k = 0.8 N*m/rad) holds the distal phalanx
+    aligned with the proximal during free motion. Under contact,
+    the distal is free to rotate independently and wrap around
+    the object. THIS IS THE UNDERACTUATED DOF.
+  
+  KINEMATIC TREE PER FINGER:
+    base -> driver (actuated) -> coupler (four-bar link) -> [connect]
+                               -> distal (spring-loaded, PASSIVE)
+    base -> follower -> follower_tip -> [connect target]
+  
+  DOF ANALYSIS:
+    Per finger: driver(1) + coupler(1) + follower(1) + distal(1) = 4 joints
+    Four-bar constraint removes 2 effective DOFs -> 2 DOF per finger
+    Actuator drives only driver -> 1 actuated + 1 passive (distal)
+    Two fingers coupled by tendon: 1 actuated + 2 passive
+    TOTAL: 1 ACTUATED DOF, 2 UNDERACTUATED (passive) DOFs
+  ============================================================================
+-->
+<mujoco model="underactuated_adaptive_gripper_v2">
+
+  <compiler angle="radian" autolimits="true"/>
+
+  <default>
+    <default class="gripper">
+      <joint damping="0.5" armature="0.005"/>
+      <geom condim="4" friction="0.7 0.005 0.001"/>
+
+      <default class="driver">
+        <joint damping="1.0" armature="0.01"/>
+        <geom type="capsule" size="0.006" rgba="0.25 0.35 0.65 1"/>
+      </default>
+
+      <default class="follower">
+        <joint damping="0.5" armature="0.005"/>
+        <geom type="capsule" size="0.004" rgba="0.25 0.65 0.35 1"/>
+      </default>
+
+      <default class="coupler">
+        <joint damping="0.3" armature="0.003"/>
+        <geom type="capsule" size="0.004" rgba="0.65 0.35 0.25 1"/>
+      </default>
+
+      <default class="distal">
+        <!-- UNDERACTUATED DOF: spring holds distal aligned, yields on contact -->
+        <joint stiffness="0.8" damping="0.3" armature="0.005"/>
+        <geom type="capsule" size="0.005" rgba="0.65 0.55 0.15 1"/>
+      </default>
+
+      <default class="pad">
+        <geom type="box" condim="4" friction="1.5 0.005 0.001"
+              rgba="0.12 0.12 0.12 1" priority="1"
+              solimp="0.95 0.99 0.001" solref="0.008 1"/>
+      </default>
+    </default>
+  </default>
+
+  <worldbody>
+    <body name="base_mount" pos="0 0 0.15">
+      <geom name="base" type="box" size="0.048 0.018 0.012"
+            rgba="0.55 0.55 0.55 1" mass="0.3"/>
+      <site name="mount_site" pos="0 0 0.012" size="0.005"
+            rgba="1 0 0 0.5"/>
+
+      <!-- ========================================================== -->
+      <!-- RIGHT FINGER                                                -->
+      <!-- ========================================================== -->
+
+      <!-- Right driver (proximal phalanx) - ACTUATED -->
+      <body name="right_driver" pos="0.030 0 -0.010" childclass="gripper">
+        <inertial pos="0 0 -0.025" mass="0.020"
+                  diaginertia="2e-6 2e-6 5e-7"/>
+        <joint name="right_driver_joint" type="hinge"
+               axis="0 1 0" range="0 0.8" class="driver"/>
+        <geom name="right_driver_link"
+              fromto="0 0 0  0 0 -0.050" class="driver"/>
+        <!-- Proximal finger pad (inner face) -->
+        <geom name="right_prox_pad" class="pad"
+              pos="-0.010 0 -0.025" size="0.005 0.014 0.022"/>
+
+        <!-- Coupler: kinematic link ONLY (no pad, just closes four-bar) -->
+        <body name="right_coupler" pos="0 0 -0.050">
+          <inertial pos="0.007 0 0" mass="0.008"
+                    diaginertia="3e-7 3e-7 1e-7"/>
+          <joint name="right_coupler_joint" type="hinge"
+                 axis="0 -1 0" range="-1.2 1.2" class="coupler"/>
+          <geom name="right_coupler_link"
+                fromto="0 0 0  0.015 0 0" class="coupler"/>
+          <site name="right_coupler_end" pos="0.015 0 0"
+                size="0.003" rgba="1 0.5 0 0.5"/>
+        </body>
+
+        <!-- ====================================================== -->
+        <!-- RIGHT DISTAL PHALANX - THE UNDERACTUATED PASSIVE DOF   -->
+        <!-- This is NOT part of the four-bar. It has its own       -->
+        <!-- spring-loaded joint. During free motion, the spring    -->
+        <!-- holds it straight down. Under contact, it rotates      -->
+        <!-- independently to wrap around the object.               -->
+        <!-- ====================================================== -->
+        <body name="right_distal" pos="0 0 -0.050">
+          <inertial pos="0 0 -0.015" mass="0.012"
+                    diaginertia="5e-7 5e-7 2e-7"/>
+          <joint name="right_distal_joint" type="hinge"
+                 axis="0 1 0" range="-0.5 1.0" class="distal"/>
+          <geom name="right_distal_link"
+                fromto="0 0 0  0 0 -0.035" class="distal"/>
+          <!-- Distal finger pad (inner face, wraps around objects) -->
+          <geom name="right_dist_pad" class="pad"
+                pos="-0.008 0 -0.017" size="0.004 0.013 0.016"/>
+        </body>
+      </body>
+
+      <!-- Right follower (parallel outer bar) -->
+      <body name="right_follower" pos="0.045 0 -0.010" childclass="gripper">
+        <inertial pos="0 0 -0.025" mass="0.012"
+                  diaginertia="8e-7 8e-7 3e-7"/>
+        <joint name="right_follower_joint" type="hinge"
+               axis="0 1 0" range="-0.2 0.8" class="follower"/>
+        <geom name="right_follower_link"
+              fromto="0 0 0  0 0 -0.050" class="follower"/>
+        <body name="right_follower_tip" pos="0 0 -0.050">
+          <site name="right_follower_end" pos="0 0 0"
+                size="0.003" rgba="0 1 0.5 0.5"/>
+        </body>
+      </body>
+
+      <!-- ========================================================== -->
+      <!-- LEFT FINGER                                                 -->
+      <!-- ========================================================== -->
+
+      <!-- Left driver (proximal phalanx) - ACTUATED -->
+      <body name="left_driver" pos="-0.030 0 -0.010" childclass="gripper">
+        <inertial pos="0 0 -0.025" mass="0.020"
+                  diaginertia="2e-6 2e-6 5e-7"/>
+        <joint name="left_driver_joint" type="hinge"
+               axis="0 -1 0" range="0 0.8" class="driver"/>
+        <geom name="left_driver_link"
+              fromto="0 0 0  0 0 -0.050" class="driver"/>
+        <geom name="left_prox_pad" class="pad"
+              pos="0.010 0 -0.025" size="0.005 0.014 0.022"/>
+
+        <!-- Coupler: kinematic link only -->
+        <body name="left_coupler" pos="0 0 -0.050">
+          <inertial pos="-0.007 0 0" mass="0.008"
+                    diaginertia="3e-7 3e-7 1e-7"/>
+          <joint name="left_coupler_joint" type="hinge"
+                 axis="0 1 0" range="-1.2 1.2" class="coupler"/>
+          <geom name="left_coupler_link"
+                fromto="0 0 0  -0.015 0 0" class="coupler"/>
+          <site name="left_coupler_end" pos="-0.015 0 0"
+                size="0.003" rgba="1 0.5 0 0.5"/>
+        </body>
+
+        <!-- LEFT DISTAL PHALANX - UNDERACTUATED PASSIVE DOF -->
+        <body name="left_distal" pos="0 0 -0.050">
+          <inertial pos="0 0 -0.015" mass="0.012"
+                    diaginertia="5e-7 5e-7 2e-7"/>
+          <joint name="left_distal_joint" type="hinge"
+                 axis="0 -1 0" range="-0.5 1.0" class="distal"/>
+          <geom name="left_distal_link"
+                fromto="0 0 0  0 0 -0.035" class="distal"/>
+          <geom name="left_dist_pad" class="pad"
+                pos="0.008 0 -0.017" size="0.004 0.013 0.016"/>
+        </body>
+      </body>
+
+      <!-- Left follower -->
+      <body name="left_follower" pos="-0.045 0 -0.010" childclass="gripper">
+        <inertial pos="0 0 -0.025" mass="0.012"
+                  diaginertia="8e-7 8e-7 3e-7"/>
+        <joint name="left_follower_joint" type="hinge"
+               axis="0 -1 0" range="-0.2 0.8" class="follower"/>
+        <geom name="left_follower_link"
+              fromto="0 0 0  0 0 -0.050" class="follower"/>
+        <body name="left_follower_tip" pos="0 0 -0.050">
+          <site name="left_follower_end" pos="0 0 0"
+                size="0.003" rgba="0 1 0.5 0.5"/>
+        </body>
+      </body>
+
+    </body>
+  </worldbody>
+
+  <!-- Four-bar closure constraints (RIGID, solref stiff) -->
+  <equality>
+    <connect name="right_four_bar"
+             body1="right_coupler" body2="right_follower_tip"
+             anchor="0.015 0 0" solref="0.002 1"/>
+    <connect name="left_four_bar"
+             body1="left_coupler" body2="left_follower_tip"
+             anchor="-0.015 0 0" solref="0.002 1"/>
+  </equality>
+
+  <contact>
+    <exclude body1="base_mount" body2="right_driver"/>
+    <exclude body1="base_mount" body2="right_follower"/>
+    <exclude body1="base_mount" body2="left_driver"/>
+    <exclude body1="base_mount" body2="left_follower"/>
+    <exclude body1="right_driver" body2="right_follower"/>
+    <exclude body1="right_coupler" body2="right_follower"/>
+    <exclude body1="right_coupler" body2="right_follower_tip"/>
+    <exclude body1="right_distal" body2="right_coupler"/>
+    <exclude body1="left_driver" body2="left_follower"/>
+    <exclude body1="left_coupler" body2="left_follower"/>
+    <exclude body1="left_coupler" body2="left_follower_tip"/>
+    <exclude body1="left_distal" body2="left_coupler"/>
+    <exclude body1="right_driver" body2="left_driver"/>
+    <exclude body1="right_coupler" body2="left_coupler"/>
+    <exclude body1="right_distal" body2="left_distal"/>
+  </contact>
+
+  <tendon>
+    <fixed name="finger_tendon">
+      <joint joint="right_driver_joint" coef="1"/>
+      <joint joint="left_driver_joint" coef="1"/>
+    </fixed>
+  </tendon>
+
+  <actuator>
+    <position name="finger_actuator" tendon="finger_tendon"
+              ctrlrange="0 0.8" kp="50" forcerange="-100 100"/>
+  </actuator>
+
+  <sensor>
+    <jointpos  name="right_driver_pos"   joint="right_driver_joint"/>
+    <jointpos  name="left_driver_pos"    joint="left_driver_joint"/>
+    <jointpos  name="right_coupler_pos"  joint="right_coupler_joint"/>
+    <jointpos  name="left_coupler_pos"   joint="left_coupler_joint"/>
+    <jointpos  name="right_follower_pos" joint="right_follower_joint"/>
+    <jointpos  name="left_follower_pos"  joint="left_follower_joint"/>
+    <!-- THE KEY SENSORS: distal joint angles show underactuated behavior -->
+    <jointpos  name="right_distal_pos"   joint="right_distal_joint"/>
+    <jointpos  name="left_distal_pos"    joint="left_distal_joint"/>
+    <tendonpos name="tendon_pos"         tendon="finger_tendon"/>
+    <actuatorfrc name="actuator_force"   actuator="finger_actuator"/>
+  </sensor>
+
+  <keyframe>
+    <key name="open"   ctrl="0"/>
+    <key name="half"   ctrl="0.4"/>
+    <key name="closed" ctrl="0.75"/>
+  </keyframe>
+
+</mujoco>

@@ -1,0 +1,273 @@
+<!--
+  ============================================================================
+  CUSTOM TWO-FINGER UNDERACTUATED ADAPTIVE GRIPPER
+  ============================================================================
+  ME5250 Modern Robotics - Spring 2026 Project 1
+  
+  MECHANISM OVERVIEW:
+  Each finger is a planar parallelogram four-bar linkage:
+    - Ground link  (L0 = 15mm): horizontal distance between pivots on base
+    - Driver link  (L1 = 50mm): proximal phalanx, actuated
+    - Coupler link (L2 = 15mm): connects driver tip to follower tip
+    - Follower link(L3 = 50mm): parallel outer link, constrained
+  
+  The parallelogram ensures the distal pad maintains constant orientation
+  (parallel jaw grasp) during free motion. A torsion spring at the coupler
+  joint provides adaptive compliance: when the proximal pad contacts an
+  object, the distal can deviate from the four-bar trajectory to wrap
+  around the object.
+  
+  MUJOCO MODELING NOTES:
+  - The four-bar closed chain is broken into a tree + equality constraint:
+      Tree:   base -> driver -> coupler (child of driver tip)
+              base -> follower -> follower_tip
+      Constraint: <connect> pins coupler end to follower tip
+  - Both fingers are driven symmetrically by a single actuator via a
+    fixed tendon coupling the two driver joints
+  - Collision exclusions prevent self-intersection between linkage bodies
+  
+  FOUR-BAR CLOSURE VERIFICATION (at zero joint angles):
+    Right driver pivot A  = (0.030, 0, -0.010)  [base frame]
+    Right follower pivot B = (0.045, 0, -0.010)  [base frame]
+    Driver tip C   = A + (0, 0, -0.050)   = (0.030, 0, -0.060)
+    Coupler end Dc = C + (0.015, 0, 0)    = (0.045, 0, -0.060)
+    Follower tip Df = B + (0, 0, -0.050)  = (0.045, 0, -0.060)
+    Dc == Df  =>  four-bar closes at zero angles  [VERIFIED]
+  ============================================================================
+-->
+<mujoco model="custom_adaptive_gripper">
+
+  <compiler angle="radian" autolimits="true"/>
+
+  <!-- ================================================================== -->
+  <!-- DEFAULT CLASSES                                                     -->
+  <!-- ================================================================== -->
+  <default>
+    <default class="gripper">
+      <joint damping="0.5" armature="0.005"/>
+      <geom condim="4" friction="0.7 0.005 0.001"/>
+
+      <default class="driver">
+        <joint damping="1.0" armature="0.01"/>
+        <geom type="capsule" size="0.006" rgba="0.25 0.35 0.65 1"/>
+      </default>
+
+      <default class="follower">
+        <joint damping="0.5" armature="0.005"/>
+        <geom type="capsule" size="0.004" rgba="0.25 0.65 0.35 1"/>
+      </default>
+
+      <default class="coupler">
+        <!-- Spring stiffness provides adaptive compliance -->
+        <joint stiffness="3.0" damping="0.5" armature="0.005"/>
+        <geom type="capsule" size="0.004" rgba="0.65 0.35 0.25 1"/>
+      </default>
+
+      <default class="pad">
+        <!-- High friction pads for secure grasping -->
+        <geom type="box" condim="4" friction="1.5 0.005 0.001"
+              rgba="0.12 0.12 0.12 1" priority="1"
+              solimp="0.95 0.99 0.001" solref="0.008 1"/>
+      </default>
+    </default>
+  </default>
+
+  <!-- ================================================================== -->
+  <!-- WORLD BODY                                                          -->
+  <!-- ================================================================== -->
+  <worldbody>
+    <!-- Gripper base (palm), fixed in space at 15cm above ground -->
+    <body name="base_mount" pos="0 0 0.15">
+      <geom name="base" type="box" size="0.048 0.018 0.012"
+            rgba="0.55 0.55 0.55 1" mass="0.3"/>
+      <!-- Mounting site for attachment to a robot arm -->
+      <site name="mount_site" pos="0 0 0.012" size="0.005"
+            rgba="1 0 0 0.5"/>
+
+      <!-- ========================================================== -->
+      <!-- RIGHT FINGER  (four-bar parallelogram linkage)              -->
+      <!-- Driver pivot A = (0.030, 0, -0.010)                        -->
+      <!-- Follower pivot B = (0.045, 0, -0.010)                      -->
+      <!-- Ground link |AB| = 0.015m (horizontal)                     -->
+      <!-- ========================================================== -->
+
+      <!-- Right driver link (proximal phalanx, inner pivot) -->
+      <body name="right_driver" pos="0.030 0 -0.010" childclass="gripper">
+        <inertial pos="0 0 -0.025" mass="0.020"
+                  diaginertia="2e-6 2e-6 5e-7"/>
+        <joint name="right_driver_joint" type="hinge"
+               axis="0 1 0" range="0 0.8" class="driver"/>
+        <!-- Proximal link body -->
+        <geom name="right_driver_link"
+              fromto="0 0 0  0 0 -0.050" class="driver"/>
+        <!-- Proximal finger pad (inner face, contacts object first) -->
+        <geom name="right_prox_pad" class="pad"
+              pos="-0.010 0 -0.025" size="0.005 0.014 0.022"/>
+
+        <!-- Right coupler (kinematic link from driver tip to follower tip) -->
+        <body name="right_coupler" pos="0 0 -0.050">
+          <inertial pos="0.007 0 -0.010" mass="0.012"
+                    diaginertia="8e-7 8e-7 3e-7"/>
+          <joint name="right_coupler_joint" type="hinge"
+                 axis="0 -1 0" range="-1.2 1.2" class="coupler"/>
+          <!-- Coupler link: extends horizontally toward follower -->
+          <geom name="right_coupler_link"
+                fromto="0 0 0  0.015 0 0" class="coupler"/>
+          <!-- Distal finger pad (extends downward from coupler) -->
+          <geom name="right_dist_pad" class="pad"
+                pos="0.002 0 -0.020" size="0.005 0.014 0.018"/>
+          <!-- Constraint anchor point: coupler end = follower tip -->
+          <site name="right_coupler_end" pos="0.015 0 0"
+                size="0.003" rgba="1 0.5 0 0.5"/>
+        </body>
+      </body>
+
+      <!-- Right follower link (outer parallel link) -->
+      <body name="right_follower" pos="0.045 0 -0.010" childclass="gripper">
+        <inertial pos="0 0 -0.025" mass="0.012"
+                  diaginertia="8e-7 8e-7 3e-7"/>
+        <joint name="right_follower_joint" type="hinge"
+               axis="0 1 0" range="-0.2 0.8" class="follower"/>
+        <geom name="right_follower_link"
+              fromto="0 0 0  0 0 -0.050" class="follower"/>
+        <!-- Tip body: provides the connect constraint anchor for body2 -->
+        <body name="right_follower_tip" pos="0 0 -0.050">
+          <site name="right_follower_end" pos="0 0 0"
+                size="0.003" rgba="0 1 0.5 0.5"/>
+        </body>
+      </body>
+
+      <!-- ========================================================== -->
+      <!-- LEFT FINGER  (mirrored four-bar parallelogram linkage)      -->
+      <!-- Driver pivot A' = (-0.030, 0, -0.010)                      -->
+      <!-- Follower pivot B' = (-0.045, 0, -0.010)                    -->
+      <!-- ========================================================== -->
+
+      <!-- Left driver link (proximal phalanx, inner pivot) -->
+      <body name="left_driver" pos="-0.030 0 -0.010" childclass="gripper">
+        <inertial pos="0 0 -0.025" mass="0.020"
+                  diaginertia="2e-6 2e-6 5e-7"/>
+        <joint name="left_driver_joint" type="hinge"
+               axis="0 -1 0" range="0 0.8" class="driver"/>
+        <geom name="left_driver_link"
+              fromto="0 0 0  0 0 -0.050" class="driver"/>
+        <!-- Proximal finger pad (inner face) -->
+        <geom name="left_prox_pad" class="pad"
+              pos="0.010 0 -0.025" size="0.005 0.014 0.022"/>
+
+        <!-- Left coupler -->
+        <body name="left_coupler" pos="0 0 -0.050">
+          <inertial pos="-0.007 0 -0.010" mass="0.012"
+                    diaginertia="8e-7 8e-7 3e-7"/>
+          <joint name="left_coupler_joint" type="hinge"
+                 axis="0 1 0" range="-1.2 1.2" class="coupler"/>
+          <geom name="left_coupler_link"
+                fromto="0 0 0  -0.015 0 0" class="coupler"/>
+          <!-- Distal finger pad -->
+          <geom name="left_dist_pad" class="pad"
+                pos="-0.002 0 -0.020" size="0.005 0.014 0.018"/>
+          <site name="left_coupler_end" pos="-0.015 0 0"
+                size="0.003" rgba="1 0.5 0 0.5"/>
+        </body>
+      </body>
+
+      <!-- Left follower link -->
+      <body name="left_follower" pos="-0.045 0 -0.010" childclass="gripper">
+        <inertial pos="0 0 -0.025" mass="0.012"
+                  diaginertia="8e-7 8e-7 3e-7"/>
+        <joint name="left_follower_joint" type="hinge"
+               axis="0 -1 0" range="-0.2 0.8" class="follower"/>
+        <geom name="left_follower_link"
+              fromto="0 0 0  0 0 -0.050" class="follower"/>
+        <body name="left_follower_tip" pos="0 0 -0.050">
+          <site name="left_follower_end" pos="0 0 0"
+                size="0.003" rgba="0 1 0.5 0.5"/>
+        </body>
+      </body>
+
+    </body> <!-- end base_mount -->
+  </worldbody>
+
+  <!-- ================================================================== -->
+  <!-- EQUALITY CONSTRAINTS: close the four-bar kinematic loops            -->
+  <!-- Each <connect> pins a point on body1 (coupler end) to the origin   -->
+  <!-- of body2 (follower tip body).                                       -->
+  <!-- solref="0.005 1" keeps the constraint stiff but allows slight      -->
+  <!-- compliance under high contact forces for adaptive grasping.         -->
+  <!-- ================================================================== -->
+  <equality>
+    <connect name="right_four_bar"
+             body1="right_coupler" body2="right_follower_tip"
+             anchor="0.015 0 0" solref="0.005 1"/>
+    <connect name="left_four_bar"
+             body1="left_coupler" body2="left_follower_tip"
+             anchor="-0.015 0 0" solref="0.005 1"/>
+  </equality>
+
+  <!-- ================================================================== -->
+  <!-- COLLISION EXCLUSIONS: prevent self-collision between linkage bodies -->
+  <!-- ================================================================== -->
+  <contact>
+    <exclude body1="base_mount" body2="right_driver"/>
+    <exclude body1="base_mount" body2="right_follower"/>
+    <exclude body1="base_mount" body2="left_driver"/>
+    <exclude body1="base_mount" body2="left_follower"/>
+    <exclude body1="right_driver" body2="right_follower"/>
+    <exclude body1="right_coupler" body2="right_follower"/>
+    <exclude body1="right_coupler" body2="right_follower_tip"/>
+    <exclude body1="left_driver" body2="left_follower"/>
+    <exclude body1="left_coupler" body2="left_follower"/>
+    <exclude body1="left_coupler" body2="left_follower_tip"/>
+    <!-- Prevent finger-to-finger collision -->
+    <exclude body1="right_driver" body2="left_driver"/>
+    <exclude body1="right_coupler" body2="left_coupler"/>
+  </contact>
+
+  <!-- ================================================================== -->
+  <!-- TENDON: couples both driver joints for symmetric actuation          -->
+  <!-- A fixed tendon with equal coefficients ensures both fingers close   -->
+  <!-- at the same rate from a single control input.                       -->
+  <!-- ================================================================== -->
+  <tendon>
+    <fixed name="finger_tendon">
+      <joint joint="right_driver_joint" coef="1"/>
+      <joint joint="left_driver_joint" coef="1"/>
+    </fixed>
+  </tendon>
+
+  <!-- ================================================================== -->
+  <!-- ACTUATOR: single position-controlled actuator drives the tendon     -->
+  <!-- ctrlrange: 0 = fully open, 0.8 = fully closed (~46 degrees)        -->
+  <!-- kp: proportional gain for position control                          -->
+  <!-- ================================================================== -->
+  <actuator>
+    <position name="finger_actuator" tendon="finger_tendon"
+              ctrlrange="0 0.8" kp="50" forcerange="-100 100"/>
+  </actuator>
+
+  <!-- ================================================================== -->
+  <!-- SENSORS: for monitoring and analysis                                -->
+  <!-- ================================================================== -->
+  <sensor>
+    <jointpos  name="right_driver_pos"   joint="right_driver_joint"/>
+    <jointpos  name="left_driver_pos"    joint="left_driver_joint"/>
+    <jointpos  name="right_coupler_pos"  joint="right_coupler_joint"/>
+    <jointpos  name="left_coupler_pos"   joint="left_coupler_joint"/>
+    <jointpos  name="right_follower_pos" joint="right_follower_joint"/>
+    <jointpos  name="left_follower_pos"  joint="left_follower_joint"/>
+    <tendonpos name="tendon_pos"         tendon="finger_tendon"/>
+    <actuatorfrc name="actuator_force"   actuator="finger_actuator"/>
+  </sensor>
+
+  <!-- ================================================================== -->
+  <!-- KEYFRAMES: predefined configurations for testing                    -->
+  <!-- Joint order: right_driver, right_coupler, right_follower,           -->
+  <!--              left_driver, left_coupler, left_follower               -->
+  <!-- ================================================================== -->
+  <keyframe>
+    <key name="open"   ctrl="0"/>
+    <key name="half"   ctrl="0.4"/>
+    <key name="closed" ctrl="0.75"/>
+  </keyframe>
+
+</mujoco>
